@@ -9,13 +9,21 @@ _uvicorn_server = None
 
 def create_app(server):
     """Create the FastAPI app. Can be used standalone or via start_gui()."""
+    import inspect
+
     from fastapi import FastAPI, Depends
     from fastapi.staticfiles import StaticFiles
 
     from gui.auth import AuthMiddleware
     from gui import api, ws
 
-    app = FastAPI(title="SockPuppets", docs_url=None, redoc_url=None)
+    # FastAPI 0.165 enables native OpenTelemetry. With opentelemetry-api 1.46
+    # (no SDK) TestClient crashes: get_logger() rejects the 3 positional args
+    # FastAPI passes. This app does not export telemetry.
+    kwargs = {}
+    if "telemetry" in inspect.signature(FastAPI.__init__).parameters:
+        kwargs["telemetry"] = {"tracing": False, "metrics": False, "logs": False}
+    app = FastAPI(title="SockPuppets", docs_url=None, redoc_url=None, **kwargs)
 
     auth = AuthMiddleware()
     api.init(server, auth)
