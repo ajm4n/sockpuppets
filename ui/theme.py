@@ -134,7 +134,7 @@ def print_listeners_table(listeners):
 def print_help_panel():
     help_sections = {
         "Server": [
-            ("start [type] [host] [port]", "Start listener (ws/http/https)"),
+            ("start [type] [host] [port]", "Start listener (ws/http/https/dns/smb)"),
             ("listeners", "List active listeners"),
             ("stop [type]", "Stop listener(s)"),
         ],
@@ -148,8 +148,9 @@ def print_help_panel():
         "Generate": [
             ("generate <host> <port> [opts]", "Generate agent payloads"),
             ("  --lang=go|rust|python|c|csharp", "Select language"),
-            ("  --transport=http|https|ws", "Select transport"),
-            ("  --beacon --interval=N", "Beacon mode"),
+            ("  --transport=http|https|ws|dns|smb", "Select transport"),
+            ("  --beacon / --stream", "Beacon or streaming"),
+            ("  --no-obfuscate", "Debug build, no string obfuscation"),
         ],
         "Other": [
             ("debug [on|off]", "Toggle debug logging"),

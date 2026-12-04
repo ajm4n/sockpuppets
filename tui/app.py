@@ -338,10 +338,7 @@ class SockPuppetsTUI(App):
         try:
             with open(bof_path, "rb") as f:
                 bof_data = base64.b64encode(f.read()).decode()
-            bof_args = ""
-            if bof_cli_args:
-                from evasion.bof_packer import parse_bof_args
-                bof_args = base64.b64encode(parse_bof_args(bof_cli_args)).decode()
+            bof_args = bof_cli_args
             if agent_id in self.console_tabs:
                 self.console_tabs[agent_id].append(f"[*] Loading BOF: {os.path.basename(bof_path)}", "bold green")
             result = await self.server.send_bof_to_agent(agent_id, bof_data, bof_args)
@@ -466,15 +463,19 @@ class SockPuppetsTUI(App):
                 gen = AgentGenerator(patterns=result.get("patterns", "default"))
                 host = result["host"]
                 port = int(result["port"])
-                lang = result.get("lang", "all")
+                lang = result.get("lang", "go")
                 transport = result.get("transport", "websocket")
                 profile = result.get("profile", "default")
                 event_log = self.query_one("#event-log", EventLogPanel)
                 results = {}
 
                 if lang in ("python", "all"):
-                    results.update(gen.generate_all(c2_host=host, c2_port=port,
-                                                     profile=profile, transport=transport))
+                    script_only = ["python"] if lang == "python" else ["python", "javascript", "hta"]
+                    results.update(gen.generate_all(
+                        c2_host=host, c2_port=port,
+                        profile=profile, transport=transport,
+                        only=script_only,
+                    ))
                 if lang in ("go", "all"):
                     try:
                         results["go"] = gen.generate_go_agent(host, port, transport=transport)

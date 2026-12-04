@@ -33,8 +33,9 @@ class _RemoteAgentProxy:
     def __init__(self, data):
         self.id = data.get("id", "")
         self.hostname = data.get("hostname", "")
-        self.username = data.get("username", "")
         self.mode = data.get("mode", "beacon")
+        self.beacon_interval = data.get("beacon_interval", 60)
+        self.beacon_jitter = data.get("beacon_jitter", 0)
         self._transport = data.get("transport", "http")
 
     def is_http(self):
@@ -187,9 +188,13 @@ class RemoteServer:
         return result.get("output") or result.get("message", str(result))
 
     async def send_bof_to_agent(self, agent_id, bof_data, bof_args="", entry="go"):
+        if isinstance(bof_args, (list, tuple)):
+            args = " ".join(bof_args)
+        else:
+            args = bof_args or ""
         result = await self._post(f"/agents/{agent_id}/bof", {
             "bof_data": bof_data,
-            "args": bof_args,
+            "args": args,
             "entry": entry,
         })
         return result.get("output", str(result))

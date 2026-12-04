@@ -105,7 +105,9 @@ func handlePostex(cmd string) string {
 		}
 		return strings.Join(lines, "\n")
 	case op == "help":
-		return "postex commands: ps, processes, recon, screenshot, env, download:<path>, upload:<path>:<b64>, persist_check, token:whoami, token:list, token:steal:<pid>"
+		return "postex commands: ps, processes, recon, screenshot, env, download:<path>, upload:<path>:<b64>, persist[:reg|schtask|remove], persist_check, token:whoami, token:list, token:steal:<pid>"
+	case op == "persist" || strings.HasPrefix(op, "persist:"):
+		return handlePersist(strings.TrimPrefix(op, "persist:"))
 	case op == "persist_check":
 		return checkPersistence()
 	case op == "screenshot":

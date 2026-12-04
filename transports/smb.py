@@ -75,6 +75,7 @@ class SMBServer:
     def _client(self, conn):
         conn.settimeout(30)
         buf = b''
+        files = {FILE_REQ: b'', FILE_RESP: b''}
         try:
             while not self._stop.is_set():
                 chunk = conn.recv(65536)
@@ -85,7 +86,7 @@ class SMBServer:
                 if not msgs and len(buf) > 8:
                     continue
                 for msg in msgs:
-                    reply = self._dispatch(msg)
+                    reply = self._dispatch(msg, files)
                     if reply:
                         conn.sendall(frame(reply))
         except OSError:
@@ -93,7 +94,7 @@ class SMBServer:
         finally:
             conn.close()
 
-    def _dispatch(self, msg: bytes) -> bytes:
+    def _dispatch(self, msg: bytes, files: dict) -> bytes:
         if len(msg) < 64 or msg[:4] != SMB2:
             return b''
         command, message_id = struct.unpack_from('<H', msg, 12)[0], struct.unpack_from('<Q', msg, 24)[0]
@@ -109,9 +110,9 @@ class SMBServer:
         if command == 5:
             return self._create(message_id, session_id, tree_id, body)
         if command == 9:
-            return self._write(message_id, session_id, tree_id, body)
+            return self._write(message_id, session_id, tree_id, body, files)
         if command == 8:
-            return self._read(message_id, session_id, tree_id, body)
+            return self._read(message_id, session_id, tree_id, body, files)
         if command == 6:
             return _hdr(6, message_id, session_id, tree_id) + struct.pack('<H', 60) + b'\x00' * 58
         return _hdr(command, message_id, session_id, tree_id, status=0xC0000002)
@@ -145,24 +146,24 @@ class SMBServer:
         resp = struct.pack('<HB', 89, 0) + b'\x00' * 52 + file_id + b'\x00' * 16
         return _hdr(5, message_id, session_id, tree_id) + resp[:89]
 
-    def _write(self, message_id, session_id, tree_id, body):
+    def _write(self, message_id, session_id, tree_id, body, files):
         data_off, length = struct.unpack_from('<HI', body, 2)
         fid = int.from_bytes(body[16:32], 'little') & 0xFF
         data = body[data_off - 64:data_off - 64 + length]
-        self.files[fid] = data
+        files[fid] = data
         if fid == FILE_REQ and data:
             try:
                 reply = self.handler(data, 'smb')
             except Exception:
                 reply = b''
-            self.files[FILE_RESP] = reply
+            files[FILE_RESP] = reply
         resp = struct.pack('<HHI', 17, 0, length) + b'\x00' * 4
         return _hdr(9, message_id, session_id, tree_id) + resp
 
-    def _read(self, message_id, session_id, tree_id, body):
+    def _read(self, message_id, session_id, tree_id, body, files):
         length = struct.unpack_from('<I', body, 4)[0]
         fid = int.from_bytes(body[16:32], 'little') & 0xFF
-        blob = self.files.get(fid, b'')[:length]
+        blob = files.get(fid, b'')[:length]
         data_off = 80
         resp = struct.pack('<HHII', 17, data_off, len(blob), 0) + b'\x00' * 4 + blob
         return _hdr(8, message_id, session_id, tree_id) + resp

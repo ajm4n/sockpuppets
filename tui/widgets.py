@@ -130,7 +130,7 @@ class GenerateDialog(ModalScreen):
             ),
             Horizontal(
                 Static("Lang: ", classes="label"),
-                Input(placeholder="all", id="gen-lang", value="all"),
+                Input(placeholder="go", id="gen-lang", value="go"),
                 Static("Transport: ", classes="label"),
                 Input(placeholder="websocket", id="gen-transport", value="websocket"),
             ),
@@ -149,7 +149,7 @@ class GenerateDialog(ModalScreen):
     def _submit_form(self):
         host = self.query_one("#gen-host", Input).value
         port = self.query_one("#gen-port", Input).value
-        lang = self.query_one("#gen-lang", Input).value or "all"
+        lang = self.query_one("#gen-lang", Input).value or "go"
         transport = self.query_one("#gen-transport", Input).value or "websocket"
         profile = self.query_one("#gen-profile", Input).value
         patterns = self.query_one("#gen-patterns", Input).value

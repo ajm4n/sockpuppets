@@ -127,6 +127,11 @@
                 return;
             }
 
+            var data = await resp.json();
+            if (data.token) {
+                token = data.token;
+                sessionStorage.setItem('sp_token', token);
+            }
             connectWebSocket();
         } catch(e) {
             showLoginError('Connection error: ' + e.message);
@@ -502,7 +507,7 @@
                         '<button type="button" class="fs-nav-btn" data-fs="up" title="Up">\u2191</button>' +
                         '<button type="button" class="fs-nav-btn" data-fs="refresh" title="Refresh">\u21BB</button>' +
                         '<div class="fs-breadcrumb" id="fs-crumb-' + escapeHtml(agentId) + '"></div>' +
-                        '<input type="text" class="fs-path" id="fs-path-' + escapeHtml(agentId) + '" value="C:\\">' +
+                        '<input type="text" class="fs-path" id="fs-path-' + escapeHtml(agentId) + '" value="' + escapeHtml(fsRoot(agentId)) + '">' +
                         '<button type="button" class="fs-nav-btn" data-fs="go" title="Go">Go</button>' +
                     '</div>' +
                     '<div class="fs-actions">' +
@@ -628,16 +633,14 @@
             });
             pane.querySelector('[data-fs="up"]').addEventListener('click', function() {
                 var box = document.getElementById('fs-path-' + agentId);
-                var parts = box.value.replace(/\\+$/, '').split('\\');
-                if (parts.length > 1) parts.pop();
-                box.value = parts.join('\\') || 'C:\\';
+                box.value = fsParent(agentId, box.value);
                 listFiles(agentId);
             });
             var mkdirBtn = pane.querySelector('[data-fs="mkdir"]');
             if (mkdirBtn) mkdirBtn.addEventListener('click', function() {
                 var name = prompt('New folder name:');
                 if (!name) return;
-                var dest = document.getElementById('fs-path-' + agentId).value.replace(/\\+$/, '') + '\\' + name;
+                var dest = fsJoin(agentId, document.getElementById('fs-path-' + agentId).value, name);
                 api('POST', '/agents/' + agentId + '/command', { command: 'mkdir ' + dest });
                 addEventLog('files', 'mkdir ' + dest);
                 setTimeout(function() { listFiles(agentId); }, 2500);
@@ -650,7 +653,7 @@
                 var reader = new FileReader();
                 reader.onload = function() {
                     var b64 = String(reader.result).split(',')[1] || '';
-                    var dest = document.getElementById('fs-path-' + agentId).value.replace(/\\+$/, '') + '\\' + file.name;
+                    var dest = fsJoin(agentId, document.getElementById('fs-path-' + agentId).value, file.name);
                     api('POST', '/agents/' + agentId + '/command', { command: '__fs:put:' + dest + '\t' + b64 });
                     addEventLog('files', 'upload ' + dest);
                     setTimeout(function() { listFiles(agentId); }, 3000);
@@ -812,9 +815,17 @@
             asmPicker.click();
             return;
         } else if (cmdLower.indexOf('dormant ') === 0) {
-            var duration = command.slice(8).trim();
+            var duration = command.slice(8).trim().toLowerCase();
+            var hours = parseFloat(duration);
+            if (duration.endsWith('h')) hours = parseFloat(duration);
+            else if (duration.endsWith('m')) hours = parseFloat(duration) / 60;
+            else if (duration.endsWith('s')) hours = parseFloat(duration) / 3600;
+            if (!hours || hours <= 0) {
+                appendConsole(agentId, 'Usage: dormant <hours|1h|30m|90s>', 'error');
+                return;
+            }
             try {
-                var r = await api('POST', '/agents/' + agentId + '/command', { command: '__dormant:' + duration });
+                var r = await api('POST', '/agents/' + agentId + '/command', { command: '__dormant:' + hours });
                 appendConsole(agentId, r.output || r.message || JSON.stringify(r), r.queued ? 'info' : 'output');
             } catch(e) { appendConsole(agentId, 'Error: ' + e.message, 'error'); }
             return;
@@ -1075,17 +1086,64 @@
         if (img) img.focus();
     }
 
+    function fsAgent(agentId) {
+        return agents.find(function(x) { return x.id === agentId; });
+    }
+
+    function fsIsWin(agentId) {
+        var a = fsAgent(agentId);
+        var os = ((a && a.os) || '').toLowerCase();
+        if (os.indexOf('darwin') >= 0 || os.indexOf('mac') >= 0 || os.indexOf('linux') >= 0 || os.indexOf('unix') >= 0) return false;
+        return !os || os === 'unknown' || os === '?' || os.indexOf('win') >= 0;
+    }
+
+    function fsSep(agentId) { return fsIsWin(agentId) ? '\\' : '/'; }
+
+    function fsRoot(agentId) { return fsIsWin(agentId) ? 'C:\\' : '/'; }
+
+    function fsJoin(agentId, dir, name) {
+        var base = String(dir || fsRoot(agentId)).replace(/[\\/]+$/, '');
+        if (!fsIsWin(agentId) && (base === '' || base === '/')) return '/' + name;
+        return base + fsSep(agentId) + name;
+    }
+
+    function fsParent(agentId, path) {
+        var trimmed = String(path || '').replace(/[\\/]+$/, '');
+        var idx = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+        if (idx <= 0) return fsRoot(agentId);
+        var parent = trimmed.slice(0, idx);
+        if (!fsIsWin(agentId) && parent.charAt(0) !== '/') parent = '/' + parent;
+        return parent || fsRoot(agentId);
+    }
+
+    function fsDeleteCmd(agentId, kind, fpath) {
+        if (fsIsWin(agentId)) {
+            return kind === 'd' ? 'rmdir /s /q "' + fpath + '"' : 'del /f "' + fpath + '"';
+        }
+        var q = "'" + String(fpath).replace(/'/g, "'\\''") + "'";
+        return kind === 'd' ? 'rm -rf ' + q : 'rm -f ' + q;
+    }
+
     function updateBreadcrumb(agentId, path) {
         var crumb = document.getElementById('fs-crumb-' + agentId);
         if (!crumb) return;
-        var parts = path.replace(/\\+$/, '').split('\\');
+        var win = fsIsWin(agentId);
+        var parts = String(path || '').replace(/[\\/]+$/, '').split(/[\\/]/);
+        var acc = '';
         crumb.innerHTML = parts.map(function(p, i) {
-            var sub = parts.slice(0, i + 1).join('\\') || 'C:\\';
-            return '<button type="button" class="fs-crumb-seg" data-path="' + escapeHtml(sub) + '">' + escapeHtml(p || 'C:') + '</button>';
+            if (win) {
+                acc = i === 0 ? ((p || 'C:') + '\\') : acc.replace(/[\\/]+$/, '') + '\\' + p;
+            } else if (i === 0) {
+                acc = '/';
+            } else {
+                acc = (acc === '/' ? '/' : acc + '/') + p;
+            }
+            var label = p || (win ? 'C:' : '/');
+            return '<button type="button" class="fs-crumb-seg" data-path="' + escapeHtml(acc) + '">' + escapeHtml(label) + '</button>';
         }).join('<span class="fs-crumb-sep">\u203A</span>');
         crumb.querySelectorAll('.fs-crumb-seg').forEach(function(btn) {
             btn.addEventListener('click', function() {
-                document.getElementById('fs-path-' + agentId).value = btn.dataset.path || 'C:\\';
+                document.getElementById('fs-path-' + agentId).value = btn.dataset.path || fsRoot(agentId);
                 listFiles(agentId);
             });
         });
@@ -1102,7 +1160,7 @@
     }
 
     async function listFiles(agentId) {
-        var path = document.getElementById('fs-path-' + agentId).value || 'C:\\';
+        var path = document.getElementById('fs-path-' + agentId).value || fsRoot(agentId);
         updateBreadcrumb(agentId, path);
         var table = document.getElementById('fs-list-' + agentId);
         if (table) {
@@ -1164,7 +1222,7 @@
                 tbody.querySelectorAll('.fs-entry').forEach(function(tr) {
                     var name = tr.querySelector('.fs-td-name');
                     if (name) name.addEventListener('dblclick', function() {
-                        var next = path.replace(/\\+$/, '') + '\\' + tr.dataset.name;
+                        var next = fsJoin(agentId, path, tr.dataset.name);
                         if (tr.dataset.kind === 'd') {
                             document.getElementById('fs-path-' + agentId).value = next;
                             listFiles(agentId);
@@ -1173,7 +1231,7 @@
                     var dlBtn = tr.querySelector('.fs-dl-btn');
                     if (dlBtn) dlBtn.addEventListener('click', function(e) {
                         e.stopPropagation();
-                        var fpath = path.replace(/\\+$/, '') + '\\' + tr.dataset.name;
+                        var fpath = fsJoin(agentId, path, tr.dataset.name);
                         var fname = tr.dataset.name;
                         dlBtn.textContent = '⌛';
                         dlBtn.disabled = true;
@@ -1201,9 +1259,9 @@
                     var delBtn = tr.querySelector('.fs-del-btn');
                     if (delBtn) delBtn.addEventListener('click', function(e) {
                         e.stopPropagation();
-                        var fpath = path.replace(/\\+$/, '') + '\\' + tr.dataset.name;
+                        var fpath = fsJoin(agentId, path, tr.dataset.name);
                         if (!confirm('Delete ' + fpath + '?')) return;
-                        var delCmd = tr.dataset.kind === 'd' ? 'rmdir /s /q "' + fpath + '"' : 'del /f "' + fpath + '"';
+                        var delCmd = fsDeleteCmd(agentId, tr.dataset.kind, fpath);
                         api('POST', '/agents/' + agentId + '/command', { command: delCmd });
                         addEventLog('files', 'delete ' + fpath);
                         setTimeout(function() { listFiles(agentId); }, 2500);
@@ -1485,7 +1543,8 @@
         uploadFileName = '';
         document.getElementById('upload-file-info').textContent = 'No file selected';
         var fsPath = document.getElementById('fs-path-' + agentId);
-        document.getElementById('upload-remote-path').value = fsPath ? fsPath.value.replace(/\\+$/, '') + '\\' : 'C:\\Users\\Public\\';
+        var base = fsPath ? fsPath.value.replace(/[\\/]+$/, '') : fsRoot(agentId).replace(/[\\/]+$/, '');
+        document.getElementById('upload-remote-path').value = (base || (fsIsWin(agentId) ? 'C:' : '')) + fsSep(agentId);
         document.getElementById('upload-go-btn').disabled = true;
         document.getElementById('upload-size-warn').classList.add('hidden');
         document.getElementById('upload-status').classList.add('hidden');
@@ -1565,7 +1624,7 @@
             await api('POST', '/agents/' + downloadAgentId + '/postex', { op: 'download', path: path });
             statusEl.textContent = 'Download queued. Waiting for agent response...';
             addEventLog('files', 'download ' + path);
-            var fname = path.split('\\').pop() || 'download.bin';
+            var fname = path.split(/[\\/]/).pop() || 'download.bin';
             var attempts = 0;
             var dlPoll = setInterval(async function() {
                 attempts++;

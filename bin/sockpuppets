@@ -6,9 +6,12 @@ set -e
 
 INSTALL_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/.." && pwd)"
 VENV="$INSTALL_DIR/.venv"
+if [ ! -d "$VENV" ] && [ -d "$INSTALL_DIR/.venv-local" ]; then
+    VENV="$INSTALL_DIR/.venv-local"
+fi
 
 if [ ! -d "$VENV" ]; then
-    echo "[-] Virtual environment not found at $VENV"
+    echo "[-] Virtual environment not found at $INSTALL_DIR/.venv"
     echo "    Run: cd $INSTALL_DIR && ./setup.sh --python"
     exit 1
 fi
@@ -79,7 +82,10 @@ case "${1:-cli}" in
         shift
         connect=$(parse_connect "$@")
         if [ -n "$connect" ]; then
-            url="http://$connect"
+            case "$connect" in
+                http://*|https://*) url="$connect" ;;
+                *) url="http://$connect" ;;
+            esac
             echo "[*] Connecting to remote SockPuppets GUI: $url"
             if command -v xdg-open &>/dev/null; then
                 xdg-open "$url" 2>/dev/null
@@ -106,16 +112,9 @@ case "${1:-cli}" in
         exec bash "$INSTALL_DIR/setup.sh" "$@"
         ;;
     server)
-        exec "$PYTHON" -c "
-import asyncio
-from server import SockPuppetsServer
-server = SockPuppetsServer()
-print('[*] SockPuppets server running. Ctrl+C to stop.')
-try:
-    asyncio.get_event_loop().run_forever()
-except KeyboardInterrupt:
-    print('\n[*] Stopped.')
-"
+        shift
+        port="${1:-13337}"
+        exec "$PYTHON" "$INSTALL_DIR/main.py" --server "$port"
         ;;
     generate)
         exec "$PYTHON" -c "
@@ -123,11 +122,37 @@ from agent import AgentGenerator
 import sys
 gen = AgentGenerator()
 print('SockPuppets Payload Generator')
-print('Available: python, go, rust, csharp, c')
-lang = input('Language [python]: ').strip() or 'python'
+print('Available: python, go, rust, csharp, c, powershell, all')
+lang = input('Language [python]: ').strip().lower() or 'python'
 host = input('C2 host: ').strip()
 port = input('C2 port [443]: ').strip() or '443'
-result = gen.generate_all(c2_host=host, c2_port=int(port))
+if not host:
+    print('[-] C2 host is required')
+    sys.exit(1)
+port = int(port)
+transport = 'https' if port == 443 else 'http'
+print(f'[*] Transport: {transport}')
+if lang == 'python':
+    result = gen.generate_all(c2_host=host, c2_port=port, transport=transport, only=['python'])
+elif lang == 'go':
+    result = {'go': gen.generate_go_agent(host, port, transport=transport)}
+elif lang == 'rust':
+    result = {'rust': gen.generate_rust_agent(host, port, transport=transport)}
+elif lang in ('csharp', 'c#'):
+    result = {'csharp': gen.generate_csharp_agent(host, port, transport=transport)}
+elif lang == 'c':
+    result = {'c': gen.generate_c_agent(host, port, transport=transport)}
+elif lang in ('powershell', 'ps'):
+    result = {'powershell': gen.generate_powershell_agent(host, port, transport=transport)}
+elif lang == 'all':
+    result = gen.generate_all(c2_host=host, c2_port=port, transport=transport)
+    try:
+        result['csharp'] = gen.generate_csharp_agent(host, port, transport=transport)
+    except Exception as e:
+        result['csharp'] = f'Error: {e}'
+else:
+    print(f'[-] Unknown language: {lang}')
+    sys.exit(1)
 for name, path in result.items():
     print(f'  [+] {name}: {path}')
 "

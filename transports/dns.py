@@ -17,14 +17,18 @@ def _parse_name(data, offset):
     labels = []
     jumped = False
     start = offset
+    seen = set()
     while True:
-        if offset >= len(data):
+        if offset >= len(data) or offset in seen or len(seen) > 32:
             break
+        seen.add(offset)
         length = data[offset]
         if length == 0:
             offset += 1
             break
         if length & 0xC0 == 0xC0:
+            if offset + 1 >= len(data):
+                break
             if not jumped:
                 start = offset + 2
             offset = struct.unpack('!H', data[offset:offset + 2])[0] & 0x3FFF

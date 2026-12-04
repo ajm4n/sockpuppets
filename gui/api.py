@@ -434,6 +434,7 @@ async def generate_agents(req: GenerateRequest):
             results['go'] = f"Error: {e}"
 
     if req.lang in ('python', 'all'):
+        script_only = ['python'] if req.lang == 'python' else ['python', 'javascript', 'hta']
         py_results = generator.generate_all(
             c2_host=req.host, c2_port=req.port, encryption_key=req.key,
             beacon_mode=req.beacon_mode, beacon_interval=req.interval, beacon_jitter=req.jitter,
@@ -446,6 +447,7 @@ async def generate_agents(req: GenerateRequest):
             profile=req.profile, target_os=req.target_os, redirector=req.redirector,
             bof=req.bof, obfuscation=req.obfuscation, obfuscate=req.obfuscate,
             transport=transport, evasion=req.evasion,
+            only=script_only,
         )
         results.update(py_results)
 
